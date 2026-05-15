@@ -539,7 +539,7 @@ function HomeScreen({ xp, todayMin, streakDays, playing, bookProgress, tapCounts
                 </div>
                 <div style={{flex:1,minWidth:0}}>
                   <div style={{fontSize:15,fontWeight:600,color:C.text,fontFamily:C.serif,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{b.title}</div>
-                  <div style={{fontSize:11,color:C.muted,fontFamily:C.sans,marginTop:2}}>{b.author}</div>
+                  <div style={{fontSize:11,color:b.needsReimport?C.primary:C.muted,fontFamily:C.sans,marginTop:2}}>{b.needsReimport?"⚠️ Tap to re-import audio":b.author}</div>
                 </div>
                 <div style={{display:"flex",alignItems:"center",gap:10}}>
                   <span style={{fontSize:12,color:C.primary,fontWeight:600,fontFamily:C.sans}}>{Math.round(prog*100)}%</span>
@@ -693,6 +693,33 @@ function PlayerScreen({ book, playing, pos, speed, bookmarked, volume, audioDura
           <Ico d={IC.bookmark} s={18} c={bookmarked?C.primary:C.muted} w={bookmarked?2.2:1.6}/>
         </button>
       </div>
+
+      {/* Re-import banner if audio URLs expired */}
+      {currentBook && currentBook.needsReimport && (
+        <div style={{margin:"12px 18px 0",position:"relative",zIndex:2}}>
+          <label style={{display:"block",width:"100%",background:"rgba(224,120,88,0.12)",border:`1px solid ${C.primaryBorder}`,borderRadius:14,padding:"14px 16px",cursor:"pointer",position:"relative"}}>
+            <input type="file" accept="audio/*" multiple onChange={e => {
+              const fs = Array.from(e.target.files || []);
+              if (!fs.length) return;
+              fs.sort((a,b) => a.name.localeCompare(b.name, undefined, {numeric:true}));
+              const updatedChapters = (currentBook.chapters || []).map((ch, i) => ({
+                ...ch, url: fs[i] ? URL.createObjectURL(fs[i]) : ch.url
+              }));
+              const updatedBook = { ...currentBook, chapters: updatedChapters, needsReimport: false };
+              setCurrentBook(updatedBook);
+              setImportedBooks(prev => prev.map(b => b.id === updatedBook.id ? updatedBook : b));
+              showToast("✅ Audio restored!");
+            }} style={{position:"absolute",inset:0,opacity:0,width:"100%",height:"100%",cursor:"pointer"}}/>
+            <div style={{display:"flex",alignItems:"center",gap:12,pointerEvents:"none"}}>
+              <Ico d={IC.upload} s={20} c={C.primary} w={2}/>
+              <div>
+                <div style={{fontSize:13,fontWeight:700,color:C.primary,fontFamily:C.sans}}>Re-import audio to continue</div>
+                <div style={{fontSize:11,color:C.muted,fontFamily:C.sans,marginTop:2}}>App was closed — tap to reload your file{currentBook.chapters && currentBook.chapters.length > 1 ? "s" : ""}</div>
+              </div>
+            </div>
+          </label>
+        </div>
+      )}
 
       <div style={{padding:"18px 36px 0",display:"flex",justifyContent:"center",position:"relative",zIndex:2}}>
         <div onClick={() => onCoverTap(book.id)} style={{cursor:"pointer",transform:playing?"scale(1.02)":"scale(1)",transition:"transform 0.5s ease",width:"100%",maxWidth:240}}>
@@ -974,7 +1001,21 @@ export default function ShelfSound() {
   const collections = [...new Set(importedBooks.map(b => b.collection).filter(Boolean))];
   const currentAudioUrl = (currentBook && !currentBook.preset && currentBook.chapters && currentBook.chapters[currentChapterIdx]) ? currentBook.chapters[currentChapterIdx].url : null;
 
-  // ── Audio: load new chapter ──────────────────────────────────────────────
+  const [deadAudio, setDeadAudio] = useState(false);
+
+  // Check if audio URLs are still alive on mount
+  useEffect(() => {
+    // Imported books lose their blob URLs when app closes
+    // Mark books that need re-importing
+    const updated = importedBooks.map(b => {
+      if (!b.chapters || b.chapters.length === 0) return b;
+      const hasLiveUrl = b.chapters.some(c => c.url && c.url.startsWith("blob:"));
+      return { ...b, needsReimport: !hasLiveUrl };
+    });
+    if (JSON.stringify(updated) !== JSON.stringify(importedBooks)) {
+      setImportedBooks(updated);
+    }
+  }, []);
   useEffect(() => {
     const a = audioRef.current;
     if (!a) return;
@@ -1187,6 +1228,16 @@ export default function ShelfSound() {
         button:active{opacity:0.75;}
         input[type=range]{accent-color:#E07858;}
         input::placeholder{color:#3D3830;}
+        html,body{
+          margin:0;padding:0;
+          background:#0B1A1B;
+          min-height:100vh;
+          overscroll-behavior:none;
+        }
+        body{
+          padding-top:env(safe-area-inset-top);
+          padding-bottom:env(safe-area-inset-bottom);
+        }
       `}</style>
 
       <audio ref={audioRef} onTimeUpdate={handleAudioTimeUpdate} onLoadedMetadata={handleAudioLoaded} onEnded={handleAudioEnded} style={{display:"none"}} preload="auto"/>
